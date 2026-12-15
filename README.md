@@ -6,7 +6,7 @@
 
 `scftune` is a code-agnostic Python package and CLI that optimises self-consistent field (SCF) charge-mixing, damping, preconditioning, and initial-guess hyperparameters across periodic and molecular DFT codes using **Hyperopt TPE** Bayesian optimisation.
 
-Built from first principles to avoid false convergence speed-ups, `scftune v0.3.0` enforces:
+Built from first principles to avoid false convergence speed-ups, `scftune v0.1.2` enforces:
 1. **Five selectable objective modes** (`smooth_log`, `sci_only`, `zero_osc`, `wall_time`, `hybrid`) with customisable penalty weights (`--w-up`, `--w-rmsc`, `--w-rmse`).
 2. **Automatic Trial-0 baseline benchmarking** using each solver's standard default mixer settings, reporting exact step reductions (`sci_reduction_pct`), wall-time speedup, and energy agreement (`delta_energy_ev`).
 3. **Strict ground-state energy-consistency guard** (`--energy-tol`, default `1e-3 eV`): any trial that converges to a higher-energy broken-symmetry or excited SCF state is automatically penalised and excluded from winner selection.
@@ -120,7 +120,7 @@ Any unconverged trial is shaped continuously by its final 5-step median log resi
 
 ---
 
-## Verified Live Cross-Code Benchmarks (`v0.3.0`)
+## Verified Live Cross-Code Benchmarks (`v0.1.2`)
 
 All results below were measured locally with Trial-0 automatic baseline benchmarking and the ground-state energy guard enabled:
 
@@ -128,7 +128,7 @@ All results below were measured locally with Trial-0 automatic baseline benchmar
 |---|---|---|---|---|
 | **Quantum ESPRESSO** (`pw.x` 6.7) | Spin-polarised BCC Cr (`nspin=2`, `4×4×4`, 15 evals) | `13` steps (`13.54 s`, `plain`, `β=0.70`), $P_\uparrow(\mathrm{rms}_c)=0.27$ | **`10` steps (`-23.1%`)**, `11.30 s` (`-16.5%`), `local-TF`, `β=0.71`, `ndim=4` | Exact energy match (`|ΔE| = 0.00 eV`), **$P_\uparrow(\mathrm{rms}_c)=0.00$** |
 | **Quantum ESPRESSO** (`pw.x` 6.7) | FCC Cu metal (`4×4×4`, `48 Ry`, 15 evals) | `10` steps (`4.69 s`), $P_\uparrow(\|\Delta E\|)=0.74$, $P_\uparrow(\mathrm{rms}_c)=1.59$ | **`10` steps**, `local-TF`, `β=0.58`, `ndim=4` | **`P_up(\|ΔE\|) = 0.00`**, $P_\uparrow(\mathrm{rms}_c): 1.59 \to 0.40$, $\|\Delta E\|=1.4\times 10^{-7}$ eV |
-| **PySCF** (`2.15.1`) | Open-shell `Cr2` (`UKS r2SCAN/def2-svp`, `2.0 Å`, 25 evals) | `13` steps (`9.07 s`, `CDIIS`, `space=8`), $P_\uparrow(\|\Delta E\|)=1.20$ | **`12` steps (`-7.7%`)**, `7.89 s` (`-13.0%`), `CDIIS`, `space=19`, `damp=0.35`, `shift=0.05` | **`4.4×` smoother ($1.20 \to 0.27$)**, $\|\Delta E\|=2.0\times 10^{-8}$ eV; excited $+1.495$ eV branch rejected by guard |
+| **PySCF** (`2.15.1`) | Open-shell `Cr2` (`UKS r2SCAN/def2-svp`, `2.0 Å`, 25 evals) | `13` steps (`9.07 s`, `CDIIS`, `space=8`), $P_\uparrow(\|\Delta E\|)=1.20$ | **`12` steps (`-7.7%`)**, `7.89 s` (`-13.0%`), `CDIIS`, `space=19`, `damp=0.35`, `shift=0.05` | **`4.4×` smoother ($1.20 \to 0.27$)**, `|ΔE| = 2.0e-8 eV` (wrong `+1.495 eV` branch rejected by guard) |
 | **PySCF** (`2.15.1`) | `BN` (`RKS r2SCAN/def2-svp`, 25 evals) | `11` steps (`1.60 s`), $P_\uparrow(\|\Delta E\|)=1.00$, loss `19.32` | `12` steps (`1.19 s`), `CDIIS`, `space=19`, `damp=0.35`, `shift=0.05` | **`6.2×` smoother ($1.00 \to 0.16$)**, loss `16.28`, $\|\Delta E\|=3.7\times 10^{-7}$ eV |
 
 Curated VASP benchmark tables (36-case HPC search, controlled Smooth-Log vs. SCI-only A/B summary, and 19-case meta-GGA default stress test) are stored under `benchmarks/` (`bo_best_params.csv`, `ab_summary.csv`, `screen_results.csv`).
@@ -146,7 +146,7 @@ If you use `scftune` in published work, please cite `CITATION.cff`:
   author       = {Benaissa, Mohammed},
   title        = {{scftune}: Universal multi-objective Bayesian optimisation for DFT SCF charge mixing},
   year         = {2026},
-  version      = {0.3.0},
+  version      = {0.1.2},
   url          = {https://github.com/medmo13/scftune},
   license      = {MIT}
 }

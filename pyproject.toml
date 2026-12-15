@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "scftune"
-version = "0.3.0"
+version = "0.1.2"
 description = "Universal trajectory-aware Bayesian optimisation (Smooth-Log TPE) for DFT SCF mixing"
 readme = "README.md"
 license = { text = "MIT" }
