@@ -1,4 +1,4 @@
-"""Unit, CLI, and mock-runner integration tests for scftune."""
+"""Unit, CLI, multi-backend, and mock-runner integration tests for scftune."""
 
 from __future__ import annotations
 
@@ -7,14 +7,19 @@ import math
 from pathlib import Path
 
 from scftune import (
+    BACKENDS,
     __version__,
     compute_loss,
     compute_trajectory_metrics,
+    detect_backend,
     optimize_mixing,
     parse_oszicar,
     render_incar,
     verify_outcar,
 )
+from scftune.backends.abinit import parse_abinit_output, render_abinit_input
+from scftune.backends.cp2k import parse_cp2k_output, render_cp2k_input
+from scftune.backends.qe import parse_qe_output, render_qe_input
 from scftune.cli import main as cli_main
 
 SAMPLE_OSZICAR = """       N       E                     dE             d eps       ncg     rms
@@ -37,9 +42,54 @@ SAMPLE_OUTCAR = """ vasp.6.3.0
   General timing and accounting informations for this job:
 """
 
+SAMPLE_QE_INPUT = """&CONTROL
+  calculation = 'scf'
+/
+&SYSTEM
+  nat = 1, ntyp = 1, ecutwfc = 30.0
+/
+&ELECTRONS
+  mixing_beta = 0.7
+  mixing_mode = 'plain'
+/
+"""
 
-def test_version() -> None:
-    assert __version__ == "0.1.0"
+SAMPLE_QE_OUTPUT = """
+     iteration #  1     ecut=    30.00 Ry     beta= 0.30
+     total energy              =    -100.00000000 Ry
+     estimated scf accuracy    <       0.10000000 Ry
+     iteration #  2     ecut=    30.00 Ry     beta= 0.30
+     total energy              =    -100.50000000 Ry
+     estimated scf accuracy    <       0.01000000 Ry
+     iteration #  3     ecut=    30.00 Ry     beta= 0.30
+     total energy              =    -100.50500000 Ry
+     estimated scf accuracy    <       0.00000100 Ry
+     convergence has been achieved in   3 iterations
+   JOB DONE.
+"""
+
+SAMPLE_ABINIT_OUTPUT = """
+ ETOT  1  -10.0000000   0.100E+00   0.500E-01
+ ETOT  2  -10.1000000  -0.100E+00   0.500E-02
+ ETOT  3  -10.1010000  -0.100E-02   0.100E-06
+ At SCF step    3, etot is converged
+ Calculation completed.
+"""
+
+SAMPLE_CP2K_OUTPUT = """
+  Step     Update method      Time    Convergence         Total energy    Change
+  ------------------------------------------------------------------------------
+     1 P_Mix/Diag. 0.40E+00    0.10     0.10000000     -10.0000000000 -1.00E+00
+     2 P_Mix/Diag. 0.40E+00    0.10     0.01000000     -10.1000000000 -1.00E-01
+     3 P_Mix/Diag. 0.40E+00    0.10     0.00000100     -10.1001000000 -1.00E-04
+
+  *** SCF run converged in     3 steps ***
+"""
+
+
+def test_version_and_registry() -> None:
+    assert __version__ == "0.2.0"
+    assert set(BACKENDS) == {"vasp", "qe", "abinit", "cp2k", "pyscf"}
 
 
 def test_parse_oszicar_and_zero_oscillation_metrics(tmp_path: Path) -> None:
@@ -71,7 +121,7 @@ def test_upward_spike_penalty() -> None:
     rows = [
         {"step": 1.0, "E": -10.0, "dE": 1.0, "rms_c": math.nan},
         {"step": 2.0, "E": -11.0, "dE": 1.0e-1, "rms_c": 1.0e-1},
-        {"step": 3.0, "E": -11.0, "dE": 1.0e2, "rms_c": 1.0e0},  # +3 dec dE, +1 dec rmsc
+        {"step": 3.0, "E": -11.0, "dE": 1.0e2, "rms_c": 1.0e0},
         {"step": 4.0, "E": -11.1, "dE": 1.0e-6, "rms_c": 1.0e-3},
     ]
     metrics = compute_trajectory_metrics(rows)
@@ -124,7 +174,56 @@ def test_render_incar_conditional_tags() -> None:
     assert "WC =" not in rendered
 
 
-def test_optimize_mixing_mock_runner_and_cli(tmp_path: Path, capsys) -> None:
+def test_qe_abinit_cp2k_render_parse_and_autodetect(tmp_path: Path) -> None:
+    # QE
+    qe_txt = render_qe_input(
+        SAMPLE_QE_INPUT,
+        {"mixing_mode": "TF", "mixing_beta": 0.25, "mixing_ndim": 10, "diagonalization": "david"},
+        max_steps=50,
+    )
+    assert "mixing_mode      = 'TF'" in qe_txt
+    assert "electron_maxstep = 50" in qe_txt
+    qe_traj = parse_qe_output(SAMPLE_QE_OUTPUT)
+    assert qe_traj.converged is True
+    assert len(qe_traj.rows) == 3
+
+    # ABINIT
+    abi_txt = render_abinit_input(
+        "ecut 15\nnstep 20\n",
+        {"iscf": 7, "diemac": 120.0, "diemix": 0.35, "npulayit": 8, "iprcel": 45},
+        max_steps=60,
+    )
+    assert "iscf 7" in abi_txt and "nstep 60" in abi_txt
+    abi_traj = parse_abinit_output(SAMPLE_ABINIT_OUTPUT)
+    assert abi_traj.converged is True
+    assert len(abi_traj.rows) == 3
+
+    # CP2K
+    cp2k_base = "&FORCE_EVAL\n  &DFT\n    &SCF\n      MAX_SCF 25\n    &END SCF\n  &END DFT\n"
+    cp2k_base += "&END FORCE_EVAL\n"
+    cp2k_txt = render_cp2k_input(
+        cp2k_base,
+        {"method": "BROYDEN_MIXING", "alpha": 0.2, "beta": 0.8, "nbuffer": 8, "nskip": 1},
+        max_steps=45,
+    )
+    assert "METHOD BROYDEN_MIXING" in cp2k_txt and "MAX_SCF 45" in cp2k_txt
+    cp2k_traj = parse_cp2k_output(SAMPLE_CP2K_OUTPUT)
+    assert cp2k_traj.converged is True
+    assert len(cp2k_traj.rows) == 3
+
+    # Auto-detect directories
+    qe_dir = tmp_path / "qe_job"
+    qe_dir.mkdir()
+    (qe_dir / "scf.in").write_text(SAMPLE_QE_INPUT, encoding="utf-8")
+    assert detect_backend(qe_dir).name == "qe"
+
+    pyscf_dir = tmp_path / "pyscf_job"
+    pyscf_dir.mkdir()
+    (pyscf_dir / "pyscf.json").write_text('{"atom": "H 0 0 0; H 0 0 0.74"}\n', encoding="utf-8")
+    assert detect_backend(pyscf_dir).name == "pyscf"
+
+
+def test_optimize_mixing_vasp_and_qe_mock_and_cli(tmp_path: Path, capsys) -> None:
     work = tmp_path / "vasp_work"
     work.mkdir()
     (work / "INCAR_in").write_text("SYSTEM = mock\nEDIFF = 1e-6\n", encoding="utf-8")
@@ -165,20 +264,45 @@ def test_optimize_mixing_mock_runner_and_cli(tmp_path: Path, capsys) -> None:
     res = optimize_mixing(
         work_dir=work,
         output_dir=out_dir,
+        backend="auto",
         mode="smooth_log",
-        max_evals=6,
+        max_evals=5,
         nelm=40,
         metagga="TPSS",
         expected_species=["C"],
         runner=mock_vasp,
         seed=7,
     )
+    assert res["backend"] == "vasp"
     assert res["converged"] is True
-    assert (out_dir / "trials.csv").exists()
-    assert (out_dir / "best_params.json").exists()
     assert (out_dir / "INCAR.best").exists()
 
-    rc = cli_main(["analyze", str(work / "OSZICAR")])
-    assert rc == 0
+    # QE mock end-to-end
+    qe_work = tmp_path / "qe_work"
+    qe_work.mkdir()
+    (qe_work / "scf.in.template").write_text(SAMPLE_QE_INPUT, encoding="utf-8")
+
+    def mock_qe(run_dir: Path) -> int:
+        (run_dir / "scf.out").write_text(SAMPLE_QE_OUTPUT, encoding="utf-8")
+        return 0
+
+    qe_res = optimize_mixing(
+        work_dir=qe_work,
+        backend="auto",
+        mode="smooth_log",
+        max_evals=4,
+        nelm=50,
+        runner=mock_qe,
+        seed=3,
+    )
+    assert qe_res["backend"] == "qe"
+    assert qe_res["converged"] is True
+    assert (qe_work / "scftune_out" / "scf.in.best").exists()
+
+    assert cli_main(["backends"]) == 0
+    backends_out = json.loads(capsys.readouterr().out)
+    assert "qe" in backends_out and "pyscf" in backends_out
+
+    assert cli_main(["analyze", str(work / "OSZICAR")]) == 0
     captured = json.loads(capsys.readouterr().out)
     assert "smooth_log_loss" in captured

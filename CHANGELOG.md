@@ -2,6 +2,14 @@
 
 All notable changes to `scftune` will be documented in this file.
 
+## [0.2.0] - 2026-12-15
+
+### Added
+- Universal pluggable DFT backend architecture (`src/scftune/backends/`) with `--backend auto` auto-detection.
+- New solvers: **Quantum ESPRESSO** (`pw.x`), **PySCF** (`RKS`/`UKS` in-process callback), **ABINIT**, and **CP2K**, alongside **VASP**.
+- `scftune backends` CLI subcommand and backend-aware `scftune run --backend ...` / `scftune analyze --backend ...`.
+- Verified live Smooth-Log BO demonstrations on real local Quantum ESPRESSO (`pw.x`) and PySCF (`r2SCAN`) runs.
+
 ## [0.1.0] - 2026-12-15
 
 ### Added
