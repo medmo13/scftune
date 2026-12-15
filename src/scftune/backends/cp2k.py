@@ -96,6 +96,15 @@ class CP2KBackend:
     def is_available(self) -> bool:
         return shutil.which("cp2k.ssmp") is not None or shutil.which("cp2k.popt") is not None
 
+    def default_params(self) -> dict[str, Any]:
+        return {
+            "method": "BROYDEN_MIXING",
+            "alpha": 0.4,
+            "beta": 1.5,
+            "nbuffer": 8,
+            "nskip": 0,
+        }
+
     def find_base_input(self, work_dir: Path) -> Path:
         for candidate in ("scf.inp.template", "scf.inp"):
             path = work_dir / candidate

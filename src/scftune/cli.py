@@ -13,6 +13,8 @@ from scftune.objectives import compute_loss, compute_trajectory_metrics
 from scftune.optimizer import optimize_mixing
 from scftune.vasp_io import verify_outcar
 
+_OBJECTIVE_CHOICES = ["smooth_log", "sci_only", "zero_osc", "wall_time", "hybrid"]
+
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
@@ -34,7 +36,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     p_run.add_argument(
         "--objective",
-        choices=["smooth_log", "sci_only"],
+        choices=_OBJECTIVE_CHOICES,
         default="smooth_log",
         help="Optimisation objective (default: smooth_log).",
     )
@@ -47,6 +49,20 @@ def _build_parser() -> argparse.ArgumentParser:
         "--cmd", "--vasp-cmd", dest="cmd", type=str, default=None, help="Launch cmd."
     )
     p_run.add_argument("--seed", type=int, default=42, help="Random seed for Hyperopt TPE.")
+    p_run.add_argument("--w-up", type=float, default=None, help="Override upward dE weight.")
+    p_run.add_argument("--w-rmsc", type=float, default=None, help="Override upward rms(c) weight.")
+    p_run.add_argument(
+        "--w-rmse", type=float, default=None, help="Override log-linear RMSE weight."
+    )
+    p_run.add_argument(
+        "--no-baseline", action="store_true", help="Skip Trial-0 default baseline evaluation."
+    )
+    p_run.add_argument(
+        "--energy-tol",
+        type=float,
+        default=1.0e-3,
+        help="Ground-state tolerance in eV (default: 1e-3 eV).",
+    )
 
     p_ana = sub.add_parser("analyze", help="Compute smoothness metrics & losses from a DFT log.")
     p_ana.add_argument("log_file", type=Path, help="Path to OSZICAR or DFT stdout log.")
@@ -102,6 +118,11 @@ def main(argv: list[str] | None = None) -> int:
             metagga=args.metagga,
             cmd=args.cmd,
             seed=args.seed,
+            w_up=args.w_up,
+            w_rmsc=args.w_rmsc,
+            w_rmse=args.w_rmse,
+            eval_baseline=not args.no_baseline,
+            energy_tol_ev=args.energy_tol,
         )
         print(json.dumps(result, indent=2))
         return 0
@@ -146,6 +167,16 @@ def main(argv: list[str] | None = None) -> int:
             rc=0,
             metrics=metrics,
         )
+        zero_osc = compute_loss(
+            mode="zero_osc",
+            converged=converged,
+            outcar_ok=True,
+            sci_dav=len(rows),
+            nelm=args.max_steps,
+            early_diverged=False,
+            rc=0,
+            metrics=metrics,
+        )
         sci_loss = compute_loss(
             mode="sci_only",
             converged=converged,
@@ -162,6 +193,7 @@ def main(argv: list[str] | None = None) -> int:
             "converged": converged,
             **{k: round(v, 6) for k, v in metrics.items()},
             "smooth_log_loss": round(smooth, 6),
+            "zero_osc_loss": round(zero_osc, 6),
             "sci_only_loss": round(sci_loss, 6),
         }
         print(json.dumps(payload, indent=2))

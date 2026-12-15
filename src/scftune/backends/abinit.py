@@ -85,6 +85,15 @@ class ABINITBackend:
     def is_available(self) -> bool:
         return shutil.which("abinit") is not None
 
+    def default_params(self) -> dict[str, Any]:
+        return {
+            "iscf": 7,
+            "diemac": 1000.0,
+            "diemix": 0.7,
+            "npulayit": 7,
+            "iprcel": 0,
+        }
+
     def find_base_input(self, work_dir: Path) -> Path:
         for candidate in ("scf.abi.template", "scf.abi"):
             path = work_dir / candidate

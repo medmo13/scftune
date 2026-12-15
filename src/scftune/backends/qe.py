@@ -138,6 +138,14 @@ class QEBackend:
     def is_available(self) -> bool:
         return shutil.which("pw.x") is not None
 
+    def default_params(self) -> dict[str, Any]:
+        return {
+            "mixing_mode": "plain",
+            "mixing_beta": 0.7,
+            "mixing_ndim": 8,
+            "diagonalization": "david",
+        }
+
     def find_base_input(self, work_dir: Path) -> Path:
         for candidate in ("scf.in.template", "scf.in"):
             path = work_dir / candidate

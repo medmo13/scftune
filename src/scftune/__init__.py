@@ -15,7 +15,7 @@ from scftune.objectives import clamp_log10_abs, compute_loss, compute_trajectory
 from scftune.optimizer import build_search_space, normalize_params, optimize_mixing
 from scftune.vasp_io import parse_oszicar, render_incar, verify_outcar
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 __all__ = [
     "ABINITBackend",

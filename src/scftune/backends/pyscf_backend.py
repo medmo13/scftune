@@ -34,10 +34,12 @@ def run_pyscf_spec(trial_json: Path) -> int:
     else:
         mf = dft.RKS(mol)
     mf.xc = spec.get("xc", "r2scan")
+    mf.init_guess = str(params.get("init_guess", "minao"))
     mf.conv_tol = conv_tol
     mf.max_cycle = max_steps
     mf.diis_space = int(params["diis_space"])
     mf.diis_start_cycle = int(params["diis_start_cycle"])
+    mf.diis_damp = float(params.get("diis_damp", 0.0))
     mf.damp = float(params["damp"])
     mf.level_shift = float(params["level_shift"])
 
@@ -97,6 +99,17 @@ class PySCFBackend:
     def is_available(self) -> bool:
         return importlib.util.find_spec("pyscf") is not None
 
+    def default_params(self) -> dict[str, Any]:
+        return {
+            "init_guess": "minao",
+            "diis_method": "CDIIS",
+            "diis_space": 8,
+            "diis_start_cycle": 1,
+            "diis_damp": 0.0,
+            "damp": 0.0,
+            "level_shift": 0.0,
+        }
+
     def find_base_input(self, work_dir: Path) -> Path:
         for candidate in ("pyscf.json", "pyscf_job.json"):
             path = work_dir / candidate
@@ -106,18 +119,22 @@ class PySCFBackend:
 
     def build_search_space(self) -> dict[str, Any]:
         return {
-            "diis_method": hp.choice("diis_method", ["CDIIS", "EDIIS", "ADIIS"]),
-            "diis_space": hp.randint("diis_space", 4, 17),
+            "init_guess": hp.choice("init_guess", ["minao", "atom", "huckel", "1e"]),
+            "diis_method": hp.choice("diis_method", ["CDIIS", "ADIIS", "EDIIS"]),
+            "diis_space": hp.randint("diis_space", 4, 21),
             "diis_start_cycle": hp.randint("diis_start_cycle", 1, 5),
-            "damp": hp.quniform("damp", 0.0, 0.70, 0.05),
-            "level_shift": hp.quniform("level_shift", 0.0, 0.50, 0.05),
+            "diis_damp": hp.choice("diis_damp", [0.0, 0.0, 0.05, 0.1, 0.2, 0.35, 0.5]),
+            "damp": hp.choice("damp", [0.0, 0.0, 0.0, 0.1, 0.2, 0.35, 0.5]),
+            "level_shift": hp.choice("level_shift", [0.0, 0.0, 0.0, 0.05, 0.1, 0.2]),
         }
 
     def normalize_params(self, raw: dict[str, Any]) -> dict[str, Any]:
         return {
+            "init_guess": str(raw.get("init_guess", "minao")),
             "diis_method": str(raw["diis_method"]),
             "diis_space": int(raw["diis_space"]),
             "diis_start_cycle": int(raw["diis_start_cycle"]),
+            "diis_damp": round(float(raw.get("diis_damp", 0.0)), 3),
             "damp": round(float(raw["damp"]), 3),
             "level_shift": round(float(raw["level_shift"]), 3),
         }

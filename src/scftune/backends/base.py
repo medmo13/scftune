@@ -35,6 +35,10 @@ class DFTBackend(Protocol):
         """Return True if the corresponding solver executable/package is available locally."""
         ...
 
+    def default_params(self) -> dict[str, Any]:
+        """Return the code's standard default SCF mixing parameters for Trial-0 benchmarking."""
+        ...
+
     def find_base_input(self, work_dir: Path) -> Path:
         """Locate the template input file inside ``work_dir``."""
         ...

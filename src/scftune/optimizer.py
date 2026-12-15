@@ -1,4 +1,4 @@
-"""Hyperopt TPE search driver across VASP, QE, ABINIT, CP2K, and PySCF backends."""
+"""Hyperopt TPE search driver with Trial-0 baseline and ground-state guard."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import csv
 import json
 import shlex
 import subprocess
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -24,7 +25,10 @@ _COMMON_FIELDS = [
     "loss",
     "converged",
     "verified",
+    "wrong_state",
     "sci_steps",
+    "wall_s",
+    "final_energy_ev",
     "p_up_de",
     "p_up_rmsc",
     "rmse_lin",
@@ -73,11 +77,13 @@ def optimize_mixing(
     cmd: str | None = None,
     runner: RunnerFn | None = None,
     seed: int = 42,
-    w_up: float = 4.0,
-    w_rmsc: float = 2.0,
-    w_rmse: float = 2.0,
+    w_up: float | None = None,
+    w_rmsc: float | None = None,
+    w_rmse: float | None = None,
+    eval_baseline: bool = True,
+    energy_tol_ev: float = 1.0e-3,
 ) -> dict[str, Any]:
-    """Run Hyperopt TPE optimisation over SCF mixing parameters for any supported DFT backend."""
+    """Run Hyperopt TPE optimisation across SCF mixing parameters for any DFT backend."""
     work_path = Path(work_dir).resolve()
     out_path = Path(output_dir).resolve() if output_dir is not None else work_path / "scftune_out"
     out_path.mkdir(parents=True, exist_ok=True)
@@ -97,10 +103,10 @@ def optimize_mixing(
 
     trials = Trials()
     records: list[dict[str, Any]] = []
+    e_min_verified: float | None = None
 
-    def _objective(raw_params: dict[str, Any]) -> dict[str, Any]:
-        trial_idx = len(records) + 1
-        params = solver.normalize_params(raw_params)
+    def _evaluate_one(trial_idx: int, params: dict[str, Any]) -> dict[str, Any]:
+        nonlocal e_min_verified
         solver.prepare_trial(
             work_path,
             base_input=base_input,
@@ -109,7 +115,10 @@ def optimize_mixing(
             metagga=metagga,
         )
 
+        t0 = time.monotonic()
         rc = exec_runner(work_path)
+        wall_s = time.monotonic() - t0
+
         traj = solver.parse_output(
             work_path,
             params=params,
@@ -118,6 +127,17 @@ def optimize_mixing(
         )
         sci_steps = len(traj.rows)
         metrics = compute_trajectory_metrics(traj.rows)
+
+        wrong_state = False
+        final_e = traj.final_energy
+        if traj.converged and traj.verified and final_e is not None:
+            if e_min_verified is not None and final_e > e_min_verified + energy_tol_ev:
+                wrong_state = True
+            else:
+                e_min_verified = (
+                    final_e if e_min_verified is None else min(e_min_verified, final_e)
+                )
+
         loss = compute_loss(
             mode=mode,
             converged=traj.converged,
@@ -127,6 +147,8 @@ def optimize_mixing(
             early_diverged=False,
             rc=rc,
             metrics=metrics,
+            wall_s=wall_s,
+            wrong_state=wrong_state,
             w_up=w_up,
             w_rmsc=w_rmsc,
             w_rmse=w_rmse,
@@ -138,17 +160,35 @@ def optimize_mixing(
             "loss": round(float(loss), 6),
             "converged": traj.converged,
             "verified": traj.verified,
+            "wrong_state": wrong_state,
             "sci_steps": sci_steps,
+            "wall_s": round(float(wall_s), 4),
+            "final_energy_ev": "" if final_e is None else round(float(final_e), 8),
             "p_up_de": round(metrics["p_up_de"], 6),
             "p_up_rmsc": round(metrics["p_up_rmsc"], 6),
             "rmse_lin": round(metrics["rmse_lin"], 6),
             "tail_log_de": round(metrics["tail_log_de"], 6),
             "params_json": json.dumps(params, sort_keys=True),
             "params": params,
-            "final_energy": traj.final_energy,
+            "final_energy": final_e,
+            "rc": rc,
+            "metrics": metrics,
         }
         records.append(rec)
-        return {"loss": float(loss), "status": STATUS_OK}
+        return rec
+
+    baseline_rec: dict[str, Any] | None = None
+    if eval_baseline:
+        baseline_rec = _evaluate_one(0, solver.default_params())
+
+    bo_counter = 0
+
+    def _objective(raw_params: dict[str, Any]) -> dict[str, Any]:
+        nonlocal bo_counter
+        bo_counter += 1
+        params = solver.normalize_params(raw_params)
+        rec = _evaluate_one(bo_counter, params)
+        return {"loss": float(rec["loss"]), "status": STATUS_OK}
 
     fmin(
         fn=_objective,
@@ -160,6 +200,42 @@ def optimize_mixing(
         show_progressbar=False,
     )
 
+    # Final global ground-state audit across all converged & verified trials
+    valid_energies = [
+        r["final_energy"]
+        for r in records
+        if r["converged"] and r["verified"] and r["final_energy"] is not None
+    ]
+    e_min_global = min(valid_energies) if valid_energies else None
+    if e_min_global is not None:
+        for r in records:
+            fe = r["final_energy"]
+            is_wrong = (
+                bool(r["converged"] and r["verified"] and fe is not None)
+                and fe > e_min_global + energy_tol_ev
+            )
+            r["wrong_state"] = is_wrong
+            r["loss"] = round(
+                float(
+                    compute_loss(
+                        mode=mode,
+                        converged=r["converged"],
+                        outcar_ok=r["verified"],
+                        sci_dav=r["sci_steps"],
+                        nelm=nelm,
+                        early_diverged=False,
+                        rc=r["rc"],
+                        metrics=r["metrics"],
+                        wall_s=r["wall_s"],
+                        wrong_state=is_wrong,
+                        w_up=w_up,
+                        w_rmsc=w_rmsc,
+                        w_rmse=w_rmse,
+                    )
+                ),
+                6,
+            )
+
     csv_path = out_path / "trials.csv"
     with csv_path.open("w", newline="", encoding="utf-8") as fh:
         writer = csv.DictWriter(fh, fieldnames=_COMMON_FIELDS)
@@ -167,7 +243,33 @@ def optimize_mixing(
         for rec in records:
             writer.writerow({k: rec[k] for k in _COMMON_FIELDS})
 
-    best_rec = min(records, key=lambda r: (r["loss"], r["sci_steps"], r["trial"]))
+    candidates = [r for r in records if not r["wrong_state"]] or records
+    best_rec = min(candidates, key=lambda r: (r["loss"], r["sci_steps"], r["trial"]))
+
+    baseline_summary = None
+    sci_reduction_pct = None
+    delta_energy_ev = None
+    if baseline_rec is not None:
+        baseline_summary = {
+            "sci_steps": baseline_rec["sci_steps"],
+            "converged": baseline_rec["converged"],
+            "loss": baseline_rec["loss"],
+            "wall_s": baseline_rec["wall_s"],
+            "final_energy_ev": baseline_rec["final_energy"],
+            "p_up_de": baseline_rec["p_up_de"],
+            "p_up_rmsc": baseline_rec["p_up_rmsc"],
+            "params": baseline_rec["params"],
+        }
+        if baseline_rec["sci_steps"] > 0:
+            sci_reduction_pct = round(
+                100.0
+                * (baseline_rec["sci_steps"] - best_rec["sci_steps"])
+                / baseline_rec["sci_steps"],
+                2,
+            )
+        if baseline_rec["final_energy"] is not None and best_rec["final_energy"] is not None:
+            delta_energy_ev = round(best_rec["final_energy"] - baseline_rec["final_energy"], 8)
+
     best_payload = {
         "backend": solver.name,
         "mode": mode,
@@ -177,13 +279,19 @@ def optimize_mixing(
         "best_loss": best_rec["loss"],
         "converged": best_rec["converged"],
         "verified": best_rec["verified"],
+        "wrong_state": best_rec["wrong_state"],
         "sci_dav": best_rec["sci_steps"],
         "sci_steps": best_rec["sci_steps"],
+        "wall_s": best_rec["wall_s"],
         "final_energy_ev": best_rec["final_energy"],
+        "e_min_global_ev": e_min_global,
+        "delta_energy_ev": delta_energy_ev,
+        "sci_reduction_pct": sci_reduction_pct,
         "p_up_de": best_rec["p_up_de"],
         "p_up_rmsc": best_rec["p_up_rmsc"],
         "rmse_lin": best_rec["rmse_lin"],
         "params": best_rec["params"],
+        "baseline": baseline_summary,
     }
     (out_path / "best_params.json").write_text(
         json.dumps(best_payload, indent=2) + "\n", encoding="utf-8"

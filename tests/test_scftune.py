@@ -88,8 +88,28 @@ SAMPLE_CP2K_OUTPUT = """
 
 
 def test_version_and_registry() -> None:
-    assert __version__ == "0.2.0"
+    assert __version__ == "0.3.0"
     assert set(BACKENDS) == {"vasp", "qe", "abinit", "cp2k", "pyscf"}
+
+
+def test_five_objective_modes_and_wrong_state_guard() -> None:
+    metrics = {"p_up_de": 2.0, "p_up_rmsc": 1.0, "rmse_lin": 0.5, "tail_log_de": -6.0}
+    l_sci = compute_loss("sci_only", True, True, 10, 40, False, 0, metrics, wall_s=4.0)
+    l_smooth = compute_loss("smooth_log", True, True, 10, 40, False, 0, metrics, wall_s=4.0)
+    l_zero = compute_loss("zero_osc", True, True, 10, 40, False, 0, metrics, wall_s=4.0)
+    l_wall = compute_loss("wall_time", True, True, 10, 40, False, 0, metrics, wall_s=4.0)
+    l_hyb = compute_loss("hybrid", True, True, 10, 40, False, 0, metrics, wall_s=4.0)
+
+    assert l_sci == 10.0
+    assert math.isclose(l_smooth, 10.0 + 8.0 + 2.0 + 1.0)
+    assert math.isclose(l_zero, 10.0 + 20.0 + 6.0 + 1.0)
+    assert l_wall == 4.0
+    assert math.isclose(l_hyb, 4.0 + 4.0 + 1.0)
+
+    l_wrong = compute_loss(
+        "smooth_log", True, True, 5, 40, False, 0, metrics, wall_s=1.0, wrong_state=True
+    )
+    assert l_wrong == 255.0
 
 
 def test_parse_oszicar_and_zero_oscillation_metrics(tmp_path: Path) -> None:
@@ -297,7 +317,50 @@ def test_optimize_mixing_vasp_and_qe_mock_and_cli(tmp_path: Path, capsys) -> Non
     )
     assert qe_res["backend"] == "qe"
     assert qe_res["converged"] is True
+    assert qe_res["baseline"] is not None
     assert (qe_work / "scftune_out" / "scf.in.best").exists()
+
+    # Ground-state energy guard: reject +1.5 eV excited branch even if 1 step faster
+    gs_work = tmp_path / "gs_guard"
+    gs_work.mkdir()
+    (gs_work / "INCAR_in").write_text("SYSTEM = gs\nEDIFF = 1e-6\n", encoding="utf-8")
+
+    def mock_gs(run_dir: Path) -> int:
+        incar = (run_dir / "INCAR").read_text(encoding="utf-8")
+        excited = "IMIX = 1" in incar
+        e_fin = "-0.10000000E+02" if excited else "-0.12000000E+02"
+        osz = [
+            "DAV:   1    -0.08000000E+02    0.10E+01   0.1E+00   10   0.1E+00",
+            f"DAV:   2    {e_fin}   -0.10E-06   0.1E-06   10   0.1E-03   0.1E-03",
+        ]
+        if not excited:
+            osz.append(f"DAV:   3    {e_fin}   -0.10E-07   0.1E-07   10   0.1E-04   0.1E-04")
+        (run_dir / "OSZICAR").write_text("\n".join(osz) + "\n", encoding="utf-8")
+        imix_val = 1 if excited else 4
+        tau_val = "T" if "LMIXTAU = .TRUE." in incar else "F"
+        (run_dir / "OUTCAR").write_text(
+            f"  METAGGA = TPSS\n  TITEL = PAW_PBE C 08Apr2002\n"
+            f"  IMIX   =      {imix_val}    mixing-type\n"
+            f"  LMIXTAU = {tau_val}\n"
+            "  aborting loop because EDIFF is reached\n"
+            "  General timing and accounting\n",
+            encoding="utf-8",
+        )
+        return 0
+
+    gs_res = optimize_mixing(
+        work_dir=gs_work,
+        backend="vasp",
+        mode="smooth_log",
+        max_evals=5,
+        nelm=40,
+        metagga="TPSS",
+        expected_species=["C"],
+        runner=mock_gs,
+        seed=5,
+    )
+    assert gs_res["wrong_state"] is False
+    assert math.isclose(gs_res["final_energy_ev"], -12.0, abs_tol=1e-4)
 
     assert cli_main(["backends"]) == 0
     backends_out = json.loads(capsys.readouterr().out)

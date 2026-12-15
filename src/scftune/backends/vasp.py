@@ -25,6 +25,19 @@ class VASPBackend:
     def is_available(self) -> bool:
         return shutil.which("vasp_std") is not None
 
+    def default_params(self) -> dict[str, Any]:
+        return {
+            "IMIX": 4,
+            "LMIXTAU": False,
+            "NELMDL": -5,
+            "AMIX": 0.4,
+            "BMIX": 1.0,
+            "AMIN": 0.1,
+            "WC": 100,
+            "MIXPRE": 1,
+            "MAXMIX": -45,
+        }
+
     def find_base_input(self, work_dir: Path) -> Path:
         for candidate in ("INCAR_in", "INCAR"):
             path = work_dir / candidate

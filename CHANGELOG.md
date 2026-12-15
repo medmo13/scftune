@@ -2,6 +2,14 @@
 
 All notable changes to `scftune` will be documented in this file.
 
+## [0.3.0] - 2026-12-15
+
+### Added
+- **All 5 objective modes:** `smooth_log`, `sci_only`, `zero_osc` (`w_up=10.0, w_rmsc=6.0`), `wall_time`, and `hybrid` (wall time + smoothness penalties), plus CLI overrides `--w-up`, `--w-rmsc`, `--w-rmse`.
+- **Automatic Trial-0 Baseline:** Runs each backend's standard default mixing parameters as Trial 0 before BO, reporting `baseline`, `sci_reduction_pct`, and `delta_energy_ev` cleanly (skip via `--no-baseline`).
+- **Strict Ground-State Energy-Consistency Guard:** Flags and penalises (`250 + ...`) any trial converging to a higher-energy broken-symmetry/excited SCF state (`E > E_min + energy_tol_ev`) both online and during final winner selection.
+- **Improved PySCF backend:** Added `init_guess` (`minao`, `atom`, `huckel`, `1e`), `diis_damp`, and zero-inflated `damp`/`level_shift` search distributions.
+
 ## [0.2.0] - 2026-12-15
 
 ### Added
