@@ -1,20 +1,25 @@
 cff-version: 1.2.0
-message: "If you use scftune in your research, please cite this software and the accompanying manuscript."
-title: "scftune: Universal trajectory-aware Bayesian optimisation for DFT SCF charge mixing"
+message: If you use scftune in your research, please cite this software and the accompanying
+  manuscript.
+title: 'scftune: Universal trajectory-aware Bayesian optimisation for DFT SCF charge
+  mixing'
 type: software
-version: "0.1.2"
-date-released: "2026-12-15"
+version: 0.1.2
+date-released: '2026-12-15'
 license: MIT
-repository-code: "https://github.com/medmo13/scftune"
+repository-code: https://github.com/medmo13/scftune
 authors:
-  - family-names: Benaissa
-    given-names: Mohammed
-    email: mohammed.benaissa@univ-rennes.fr
-    affiliation: "Université de Rennes, CNRS, IPR (Institut de Physique de Rennes) - UMR 6251, France"
+- family-names: Benaissa
+  given-names: Mohammed
+  email: mohammed.benaissa@univ-rennes.fr
+  affiliation: Université de Rennes, CNRS, IPR (Institut de Physique de Rennes) -
+    UMR 6251, France
 keywords:
-  - density functional theory
-  - meta-GGA
-  - VASP
-  - charge mixing
-  - Bayesian optimization
-  - Tree-structured Parzen Estimator
+- density functional theory
+- meta-GGA
+- VASP
+- charge mixing
+- Bayesian optimization
+- Tree-structured Parzen Estimator
+doi: 10.5281/zenodo.25308793
+url: https://doi.org/10.5281/zenodo.25308793

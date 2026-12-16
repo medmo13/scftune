@@ -5,6 +5,7 @@
 <p align="center">
 [![CI](https://github.com/medmo13/scftune/actions/workflows/ci.yml/badge.svg)](https://github.com/medmo13/scftune/actions/workflows/ci.yml)
 [![Documentation](https://img.shields.io/badge/Docs-MkDocs_Material-indigo?logo=materialformkdocs)](https://medmo13.github.io/scftune/)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25308793.svg)](https://doi.org/10.5281/zenodo.25308793)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
 </p>
@@ -99,6 +100,7 @@ Curated VASP benchmark tables (`bo_best_params.csv`, `ab_summary.csv`, `screen_r
   title   = {{scftune}: Universal multi-objective Bayesian optimisation for DFT SCF charge mixing},
   year    = {2026},
   version = {0.1.2},
+  doi     = {10.5281/zenodo.25308793},
   url     = {https://github.com/medmo13/scftune},
   license = {MIT}
 }
