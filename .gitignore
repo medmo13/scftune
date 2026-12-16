@@ -15,3 +15,7 @@ htmlcov/
 *.pkl
 .DS_Store
 scftune_runs/
+
+# Documentation build and manuscript drafts
+site/
+paper/
