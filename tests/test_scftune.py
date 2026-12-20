@@ -88,8 +88,8 @@ SAMPLE_CP2K_OUTPUT = """
 
 
 def test_version_and_registry() -> None:
-    assert __version__ == "0.1.2"
-    assert set(BACKENDS) == {"vasp", "qe", "abinit", "cp2k", "pyscf"}
+    assert __version__ == "0.2.0"
+    assert set(BACKENDS) == {"vasp", "qe", "abinit", "cp2k", "pyscf", "siesta", "gpaw", "orca"}
 
 
 def test_five_objective_modes_and_wrong_state_guard() -> None:
