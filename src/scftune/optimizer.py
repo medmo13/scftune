@@ -7,12 +7,11 @@ import json
 import shlex
 import subprocess
 import time
-from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable  # noqa: UP035 (Python 3.8 compatibility)
 
 import numpy as np
-from hyperopt import STATUS_OK, Trials, fmin, tpe
+from hyperopt import STATUS_OK, Trials, fmin, rand, tpe
 
 from scftune.backends import VASPBackend, get_backend
 from scftune.objectives import ObjectiveMode, compute_loss, compute_trajectory_metrics
@@ -54,10 +53,9 @@ def make_subprocess_runner(cmd: str, stdout_name: str = "scf.out") -> RunnerFn:
         raise ValueError("cmd cannot be empty")
 
     def _run(work_dir: Path) -> int:
-        with (
-            (work_dir / stdout_name).open("w", encoding="utf-8") as fout,
-            (work_dir / "scf.err").open("w", encoding="utf-8") as ferr,
-        ):
+        with (work_dir / stdout_name).open("w", encoding="utf-8") as fout, (
+            work_dir / "scf.err"
+        ).open("w", encoding="utf-8") as ferr:
             proc = subprocess.run(argv, cwd=work_dir, stdout=fout, stderr=ferr, check=False)
         return int(proc.returncode)
 
@@ -82,8 +80,12 @@ def optimize_mixing(
     w_rmse: float | None = None,
     eval_baseline: bool = True,
     energy_tol_ev: float = 1.0e-3,
+    sampler: str = "tpe",
 ) -> dict[str, Any]:
-    """Run Hyperopt TPE optimisation across SCF mixing parameters for any DFT backend."""
+    """Run Hyperopt TPE or random search across SCF mixing parameters for any DFT backend."""
+    if sampler not in ("tpe", "random"):
+        raise ValueError(f"Unsupported sampler '{sampler}'; choose 'tpe' or 'random'.")
+    algo = tpe.suggest if sampler == "tpe" else rand.suggest
     work_path = Path(work_dir).resolve()
     out_path = Path(output_dir).resolve() if output_dir is not None else work_path / "scftune_out"
     out_path.mkdir(parents=True, exist_ok=True)
@@ -193,7 +195,7 @@ def optimize_mixing(
     fmin(
         fn=_objective,
         space=solver.build_search_space(),
-        algo=tpe.suggest,
+        algo=algo,
         max_evals=max_evals,
         trials=trials,
         rstate=np.random.default_rng(seed),

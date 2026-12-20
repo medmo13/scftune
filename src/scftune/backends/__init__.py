@@ -8,8 +8,11 @@ from typing import Any
 from scftune.backends.abinit import ABINITBackend
 from scftune.backends.base import DFTBackend, SCFTrajectory
 from scftune.backends.cp2k import CP2KBackend
+from scftune.backends.gpaw_backend import GPAWBackend
+from scftune.backends.orca import ORCABackend
 from scftune.backends.pyscf_backend import PySCFBackend
 from scftune.backends.qe import QEBackend
+from scftune.backends.siesta import SIESTABackend
 from scftune.backends.vasp import VASPBackend
 
 BACKENDS: dict[str, type[Any]] = {
@@ -18,6 +21,9 @@ BACKENDS: dict[str, type[Any]] = {
     "abinit": ABINITBackend,
     "cp2k": CP2KBackend,
     "pyscf": PySCFBackend,
+    "siesta": SIESTABackend,
+    "gpaw": GPAWBackend,
+    "orca": ORCABackend,
 }
 
 
@@ -51,9 +57,12 @@ __all__ = [
     "BACKENDS",
     "CP2KBackend",
     "DFTBackend",
+    "GPAWBackend",
+    "ORCABackend",
     "PySCFBackend",
     "QEBackend",
     "SCFTrajectory",
+    "SIESTABackend",
     "VASPBackend",
     "detect_backend",
     "get_backend",

@@ -48,7 +48,19 @@ def _build_parser() -> argparse.ArgumentParser:
     p_run.add_argument(
         "--cmd", "--vasp-cmd", dest="cmd", type=str, default=None, help="Launch cmd."
     )
-    p_run.add_argument("--seed", type=int, default=42, help="Random seed for Hyperopt TPE.")
+    p_run.add_argument(
+        "--preset",
+        choices=["default", "hybrid", "slab", "magnetic"],
+        default="default",
+        help="Functional/system preset (hybrid, slab, magnetic, or default).",
+    )
+    p_run.add_argument(
+        "--sampler",
+        choices=["tpe", "random"],
+        default="tpe",
+        help="Search algorithm: tpe (Bayesian optimisation) or random baseline (default: tpe).",
+    )
+    p_run.add_argument("--seed", type=int, default=42, help="Random seed for Hyperopt.")
     p_run.add_argument("--w-up", type=float, default=None, help="Override upward dE weight.")
     p_run.add_argument("--w-rmsc", type=float, default=None, help="Override upward rms(c) weight.")
     p_run.add_argument(
@@ -108,6 +120,16 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "run":
+        preset_defaults = {
+            "default": (None, None, None),
+            "hybrid": (6.0, 3.0, None),
+            "slab": (8.0, 4.0, None),
+            "magnetic": (6.0, 4.0, None),
+        }
+        p_up, p_rmsc, p_rmse = preset_defaults[args.preset]
+        w_up = args.w_up if args.w_up is not None else p_up
+        w_rmsc = args.w_rmsc if args.w_rmsc is not None else p_rmsc
+        w_rmse = args.w_rmse if args.w_rmse is not None else p_rmse
         result = optimize_mixing(
             work_dir=args.work_dir,
             output_dir=args.output_dir,
@@ -118,11 +140,12 @@ def main(argv: list[str] | None = None) -> int:
             metagga=args.metagga,
             cmd=args.cmd,
             seed=args.seed,
-            w_up=args.w_up,
-            w_rmsc=args.w_rmsc,
-            w_rmse=args.w_rmse,
+            w_up=w_up,
+            w_rmsc=w_rmsc,
+            w_rmse=w_rmse,
             eval_baseline=not args.no_baseline,
             energy_tol_ev=args.energy_tol,
+            sampler=args.sampler,
         )
         print(json.dumps(result, indent=2))
         return 0
