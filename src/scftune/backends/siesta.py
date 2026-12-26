@@ -13,7 +13,8 @@ from hyperopt import hp
 from scftune.backends.base import SCFTrajectory
 
 _SCF_ROW_RE = re.compile(
-    r"^\s*(?:scf:|iscf)\s+(\d+)\s+([-\d.Ee+]+)\s+([-\d.Ee+]+)(?:\s+([-\d.Ee+]+))?",
+    r"^\s*(?:scf:|iscf)\s+(\d+)\s+([-\d.Ee+]+)\s+([-\d.Ee+]+)"
+    r"(?:\s+[-\d.Ee+]+(?:\s+([-\d.Ee+]+))?)?",
     re.IGNORECASE,
 )
 _SIESTA_KEYS = (
@@ -56,9 +57,10 @@ def parse_siesta_output(text: str) -> SCFTrajectory:
         if not m:
             continue
         step = int(m.group(1))
-        e_ev = float(m.group(2))
+        e_ev = float(m.group(3))  # E_KS(eV); group(2) is Eharris(eV)
         de_ev = abs(e_ev) if prev_e is None else (e_ev - prev_e)
         prev_e = e_ev
+        # Column 5 is dDmax; column 4 is FreeEng(eV) and must not be read as rms_c.
         rmsc = float(m.group(4)) if m.group(4) is not None else math.nan
         rows.append({"step": float(step), "E": e_ev, "dE": de_ev, "rms_c": rmsc})
 
@@ -80,7 +82,7 @@ class SIESTABackend:
     """Backend for SIESTA (LCAO / numerical atomic orbital DFT)."""
 
     name = "siesta"
-    default_cmd = "siesta < scf.fdf > scf.out"
+    default_cmd = "siesta scf.fdf"
     best_filename = "scf.fdf.best"
 
     def detect(self, work_dir: Path) -> bool:

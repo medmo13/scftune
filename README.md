@@ -18,7 +18,7 @@
 
 `scftune` is a code-agnostic Python package and CLI that optimises self-consistent field (SCF) charge-mixing, damping, preconditioning, and initial-guess hyperparameters across periodic and molecular DFT solvers using **Hyperopt TPE** Bayesian optimisation.
 
-To avoid false speed-ups from premature or broken-symmetry solutions, `scftune v0.1.2` combines **five trajectory-aware objective modes** (`smooth_log`, `zero_osc`, `sci_only`, `wall_time`, `hybrid`), automatic **Trial-0 default baseline benchmarking**, and a **strict ground-state energy-consistency guard** (`--energy-tol`, default `1e-3 eV`) that penalises excited or higher-energy electronic states.
+To avoid false speed-ups from premature or broken-symmetry solutions, `scftune v0.2.1` combines **five trajectory-aware objective modes** (`smooth_log`, `zero_osc`, `sci_only`, `wall_time`, `hybrid`), four **presets** (`default`, `hybrid`, `slab`, `magnetic`), **TPE or random search** (`--sampler tpe|random`, `--n-startup-jobs`), automatic **Trial-0 default baseline benchmarking**, and a **strict ground-state energy-consistency guard** (`--energy-tol`, default `1e-3 eV`) that penalises excited or higher-energy electronic states.
 
 ## Key Capabilities
 
@@ -29,6 +29,13 @@ To avoid false speed-ups from premature or broken-symmetry solutions, `scftune v
 | `pyscf` | **PySCF** (`RKS` / `UKS`) | `init_guess`, `diis_method` (`CDIIS`, `ADIIS`, `EDIIS`), `diis_space`, `diis_start_cycle`, `diis_damp`, `damp`, `level_shift` | Live SCF `callback` |
 | `abinit` | **ABINIT** (`abinit`) | `iscf`, `diemac`, `diemix`, `npulayit`, `iprcel` | `ETOT` rows + status |
 | `cp2k` | **CP2K** (`cp2k.ssmp`) | `METHOD`, `ALPHA`, `BETA`, `NBUFFER`, `NSKIP` | CP2K SCF step table |
+| `siesta` | **SIESTA** (`siesta`) | `DM.MixingWeight`, `DM.NumberPulay`, `DM.NumberBroyden`, `DM.NumberKick`, `DM.KickMixingWeight` | `scf:`/`iscf` rows (`E_KS`, `dDmax`) |
+| `gpaw` | **GPAW** (user `gpaw_trial.py`) | `mixer`, `beta`, `nmaxold`, `weight`, `eigensolver` | `iter:` rows |
+| `orca` | **ORCA** (`orca`) | `DIISMaxEq`, `DampFac`, `DampErr`, `LevelShift`, `ShiftErr`, `DIISStart` | `SCF ITERATIONS` table |
+
+> **Note on `gpaw`:** The `gpaw` backend writes `gpaw_trial.json` and parses `gpaw.out`/`scf.out`, and expects a user-supplied `gpaw_trial.py` script (or custom `--cmd`) to execute GPAW.
+>
+> **Note on Python compatibility:** `pyproject.toml` declares `requires-python = ">=3.10"` and CI tests Python 3.10–3.12 (`ruff target-version = "py310"`). Core modules include `from __future__ import annotations` and `typing` compatibility imports for older syntax (Python 3.8/3.9), though those versions are not tested in CI.
 
 ## Installation
 
@@ -49,15 +56,16 @@ pip install -e ".[dev,pyscf]"
 ## Quickstart
 
 ```bash
-# Quantum ESPRESSO (auto-detects scf.in, runs Trial-0 baseline + 15 BO trials)
-scftune run --work-dir ./qe_job --backend auto --objective smooth_log --max-evals 15 --max-steps 40
+# Quantum ESPRESSO (auto-detects scf.in, runs Trial-0 baseline + 40 TPE trials)
+scftune run --work-dir ./qe_job --backend auto --objective smooth_log --max-evals 40 --n-startup-jobs 20 --max-steps 40
 
-# VASP zero-oscillation mode
-scftune run --work-dir ./vasp_job --backend auto --objective zero_osc --max-evals 30 --max-steps 40       --metagga TPSS --cmd "mpirun -np 16 vasp_std"
+# Random search ablation baseline with preset weights and custom EDIFF target
+scftune run --work-dir ./vasp_job --backend auto --sampler random --preset magnetic --ediff 1e-6 \
+  --max-evals 40 --max-steps 40 --metagga TPSS --cmd "mpirun -np 16 vasp_std"
 
 # Inspect installed backends or analyse an existing SCF log
 scftune backends
-scftune analyze OSZICAR --backend vasp --max-steps 100
+scftune analyze OSZICAR --backend vasp --max-steps 100 --ediff 1e-6
 ```
 
 ```python
@@ -99,7 +107,7 @@ Curated VASP benchmark tables (`bo_best_params.csv`, `ab_summary.csv`, `screen_r
   author  = {Benaissa, Mohammed},
   title   = {{scftune}: Universal multi-objective Bayesian optimisation for DFT SCF charge mixing},
   year    = {2026},
-  version = {0.1.2},
+  version = {0.2.1},
   doi     = {10.5281/zenodo.25308793},
   url     = {https://github.com/medmo13/scftune},
   license = {MIT}

@@ -4,8 +4,8 @@ message: If you use scftune in your research, please cite this software and the 
 title: 'scftune: Universal trajectory-aware Bayesian optimisation for DFT SCF charge
   mixing'
 type: software
-version: 0.1.2
-date-released: '2026-12-15'
+version: 0.2.1
+date-released: '2026-12-26'
 license: MIT
 repository-code: https://github.com/medmo13/scftune
 authors:

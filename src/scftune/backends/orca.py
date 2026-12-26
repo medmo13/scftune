@@ -15,7 +15,7 @@ from scftune.backends.base import HA_TO_EV, SCFTrajectory
 _ORCA_ITER_RE = re.compile(
     r"^\s*(\d+)\s+([-\d.Ee+]+)\s+([-\d.Ee+]+)\s+([-\d.Ee+]+)"
 )
-_SCF_BLOCK_RE = re.compile(r"(%scf\b.*?)(end\s*$)", re.IGNORECASE | re.DOTALL | re.MULTILINE)
+_SCF_BLOCK_RE = re.compile(r"(%scf\b.*?\bend\b)", re.IGNORECASE | re.DOTALL)
 
 
 def render_orca_input(base_input: str, params: dict[str, Any], max_steps: int) -> str:
@@ -84,7 +84,7 @@ class ORCABackend:
     def detect(self, work_dir: Path) -> bool:
         for cand in work_dir.glob("*.inp"):
             txt = cand.read_text(errors="replace")
-            if "%scf" in txt.lower() or "!" in txt:
+            if "%scf" in txt.lower() or re.search(r"^\s*!\s*\S+", txt, re.MULTILINE):
                 return True
         return False
 

@@ -26,7 +26,18 @@ def clamp_log10_abs(val: float) -> float:
 def compute_trajectory_metrics(rows: list[dict[str, float]]) -> dict[str, float]:
     """Compute semilog oscillation and tail metrics from parsed SCF trajectory rows.
 
-    Returns ``p_up_de``, ``p_up_rmsc``, ``rmse_lin``, and ``tail_log_de``.
+    Exact indexing conventions (with ``y[i] = clamp_log10_abs(rows[i]["dE"])``):
+      - ``p_up_de``: sum of positive increments ``y[i] - y[i - 1]`` for ``i >= 2``
+        (1-based SCF step ``k >= 3``, excluding the step-1 to step-2 transition
+        because step 1 carries the initial non-self-consistent residual). Returns
+        ``0.0`` when ``len(rows) <= 2``.
+      - ``p_up_rmsc``: sum of positive increments across finite, strictly positive
+        ``rms_c`` values ``rmsc_vals[i] - rmsc_vals[i - 1]`` for ``i >= 1``.
+        Returns ``0.0`` when fewer than two valid ``rms_c`` samples exist.
+      - ``rmse_lin``: RMS deviation of ``y_tail = y[1:]`` (1-based steps ``k >= 2``)
+        from the straight line joining ``y_tail[0]`` and ``y_tail[-1]``. Returns
+        ``0.0`` when ``len(y_tail) < 3`` (i.e., ``len(rows) < 4``).
+      - ``tail_log_de``: median of ``y[-5:]`` (or ``12.0`` if ``rows`` is empty).
     """
     y = [clamp_log10_abs(row["dE"]) for row in rows]
     p_up_de = sum(max(0.0, y[i] - y[i - 1]) for i in range(2, len(y)))
@@ -70,8 +81,23 @@ def compute_loss(
     w_up: float | None = None,
     w_rmsc: float | None = None,
     w_rmse: float | None = None,
+    ediff: float = 1.0e-6,
 ) -> float:
-    """Evaluate any supported optimisation objective with ground-state guard."""
+    """Evaluate any supported optimisation objective with ground-state guard.
+
+    Parameters
+    ----------
+    ediff:
+        Target electronic energy convergence threshold (eV, must be finite and
+        strictly positive). Used as ``log10(ediff)`` in the unconverged residual
+        gap term ``max(0, tail_log_de - log10(ediff))`` for ``smooth_log`` and
+        ``zero_osc`` (defaults to ``1.0e-6``, i.e. ``-6.0``).
+    """
+    if sci_dav < 0:
+        raise ValueError(f"sci_dav must be non-negative, got {sci_dav!r}")
+    if not math.isfinite(ediff) or ediff <= 0.0:
+        raise ValueError(f"ediff must be finite and strictly positive, got {ediff!r}")
+
     if wrong_state:
         tail = float(wall_s) if mode in ("wall_time", "hybrid") else float(sci_dav)
         return 250.0 + tail
@@ -97,7 +123,7 @@ def compute_loss(
                 + rmse_w * min(5.0, metrics["rmse_lin"])
             )
         if clean_unconv:
-            res_gap = max(0.0, metrics["tail_log_de"] - (-6.0))
+            res_gap = max(0.0, metrics["tail_log_de"] - math.log10(ediff))
             osc_pen = min(40.0, 1.5 * metrics["p_up_de"] + 0.75 * metrics["p_up_rmsc"])
             div_pen = 30.0 if early_diverged else 0.0
             return 150.0 + 5.0 * res_gap + osc_pen + div_pen

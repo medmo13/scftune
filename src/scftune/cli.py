@@ -60,6 +60,18 @@ def _build_parser() -> argparse.ArgumentParser:
         default="tpe",
         help="Search algorithm: tpe (Bayesian optimisation) or random baseline (default: tpe).",
     )
+    p_run.add_argument(
+        "--n-startup-jobs",
+        type=int,
+        default=20,
+        help="Number of initial random warm-up trials for Hyperopt TPE (default: 20).",
+    )
+    p_run.add_argument(
+        "--ediff",
+        type=float,
+        default=1.0e-6,
+        help="Electronic convergence target (eV) used in unconverged residual gap (default: 1e-6).",
+    )
     p_run.add_argument("--seed", type=int, default=42, help="Random seed for Hyperopt.")
     p_run.add_argument("--w-up", type=float, default=None, help="Override upward dE weight.")
     p_run.add_argument("--w-rmsc", type=float, default=None, help="Override upward rms(c) weight.")
@@ -86,6 +98,12 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     p_ana.add_argument(
         "--max-steps", "--nelm", dest="max_steps", type=int, default=100, help="Max SCF step cap."
+    )
+    p_ana.add_argument(
+        "--ediff",
+        type=float,
+        default=1.0e-6,
+        help="Electronic convergence target (eV) used in unconverged residual gap (default: 1e-6).",
     )
     p_ana.add_argument("--converged", action="store_true", help="Force converged=True.")
 
@@ -146,6 +164,8 @@ def main(argv: list[str] | None = None) -> int:
             eval_baseline=not args.no_baseline,
             energy_tol_ev=args.energy_tol,
             sampler=args.sampler,
+            n_startup_jobs=args.n_startup_jobs,
+            ediff=args.ediff,
         )
         print(json.dumps(result, indent=2))
         return 0
@@ -172,6 +192,25 @@ def main(argv: list[str] | None = None) -> int:
 
             traj = parse_cp2k_output(args.log_file.read_text(errors="replace"))
             rows, converged = traj.rows, args.converged or traj.converged
+        elif args.backend == "siesta":
+            from scftune.backends.siesta import parse_siesta_output
+
+            traj = parse_siesta_output(args.log_file.read_text(errors="replace"))
+            rows, converged = traj.rows, args.converged or traj.converged
+        elif args.backend == "gpaw":
+            from scftune.backends.gpaw_backend import parse_gpaw_output
+
+            traj = parse_gpaw_output(args.log_file.read_text(errors="replace"))
+            rows, converged = traj.rows, args.converged or traj.converged
+        elif args.backend == "orca":
+            from scftune.backends.orca import parse_orca_output
+
+            traj = parse_orca_output(args.log_file.read_text(errors="replace"))
+            rows, converged = traj.rows, args.converged or traj.converged
+        elif args.backend == "pyscf":
+            data = json.loads(args.log_file.read_text(encoding="utf-8"))
+            rows = list(data.get("rows", []))
+            converged = args.converged or bool(data.get("converged", False))
         else:
             traj = backend_inst.parse_output(args.log_file.parent, params={})
             rows, converged = traj.rows, args.converged or traj.converged
@@ -189,6 +228,7 @@ def main(argv: list[str] | None = None) -> int:
             early_diverged=False,
             rc=0,
             metrics=metrics,
+            ediff=args.ediff,
         )
         zero_osc = compute_loss(
             mode="zero_osc",
@@ -199,6 +239,7 @@ def main(argv: list[str] | None = None) -> int:
             early_diverged=False,
             rc=0,
             metrics=metrics,
+            ediff=args.ediff,
         )
         sci_loss = compute_loss(
             mode="sci_only",

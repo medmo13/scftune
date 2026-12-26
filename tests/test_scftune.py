@@ -6,6 +6,8 @@ import json
 import math
 from pathlib import Path
 
+import pytest
+
 from scftune import (
     BACKENDS,
     __version__,
@@ -88,7 +90,7 @@ SAMPLE_CP2K_OUTPUT = """
 
 
 def test_version_and_registry() -> None:
-    assert __version__ == "0.2.0"
+    assert __version__ == "0.2.1"
     assert set(BACKENDS) == {"vasp", "qe", "abinit", "cp2k", "pyscf", "siesta", "gpaw", "orca"}
 
 
@@ -369,3 +371,252 @@ def test_optimize_mixing_vasp_and_qe_mock_and_cli(tmp_path: Path, capsys) -> Non
     assert cli_main(["analyze", str(work / "OSZICAR")]) == 0
     captured = json.loads(capsys.readouterr().out)
     assert "smooth_log_loss" in captured
+
+
+def test_ediff_parameter_and_trajectory_edge_cases() -> None:
+    metrics = {"p_up_de": 0.0, "p_up_rmsc": 0.0, "rmse_lin": 0.0, "tail_log_de": -4.0}
+    loss_default = compute_loss("smooth_log", False, True, 40, 40, False, 0, metrics)
+    loss_e6 = compute_loss("smooth_log", False, True, 40, 40, False, 0, metrics, ediff=1.0e-6)
+    loss_e4 = compute_loss("smooth_log", False, True, 40, 40, False, 0, metrics, ediff=1.0e-4)
+    loss_e8 = compute_loss("smooth_log", False, True, 40, 40, False, 0, metrics, ediff=1.0e-8)
+
+    assert math.isclose(loss_default, 160.0)
+    assert math.isclose(loss_e6, 160.0)
+    assert math.isclose(loss_e4, 150.0)
+    assert math.isclose(loss_e8, 170.0)
+
+    with pytest.raises(ValueError, match="ediff"):
+        compute_loss("smooth_log", False, True, 10, 40, False, 0, metrics, ediff=0.0)
+    with pytest.raises(ValueError, match="ediff"):
+        compute_loss("smooth_log", False, True, 10, 40, False, 0, metrics, ediff=-1.0e-6)
+    with pytest.raises(ValueError, match="ediff"):
+        compute_loss("smooth_log", False, True, 10, 40, False, 0, metrics, ediff=float("nan"))
+    with pytest.raises(ValueError, match="sci_dav"):
+        compute_loss("smooth_log", True, True, -1, 40, False, 0, metrics)
+
+    # Empty, 1-row, 2-row, NaN/Inf, and empty rmsc_vals edge cases
+    m_empty = compute_trajectory_metrics([])
+    assert m_empty == {"p_up_de": 0.0, "p_up_rmsc": 0.0, "rmse_lin": 0.0, "tail_log_de": 12.0}
+    m_two = compute_trajectory_metrics(
+        [
+            {"step": 1.0, "E": -1.0, "dE": 1.0e-2, "rms_c": math.nan},
+            {"step": 2.0, "E": -2.0, "dE": 1.0e2, "rms_c": 0.0},
+        ]
+    )
+    assert m_two["p_up_de"] == 0.0  # step 1->2 excluded by design (k >= 3 only)
+    assert m_two["p_up_rmsc"] == 0.0
+    assert m_two["rmse_lin"] == 0.0
+    m_nan = compute_trajectory_metrics(
+        [
+            {"step": 1.0, "E": -1.0, "dE": 1.0, "rms_c": float("inf")},
+            {"step": 2.0, "E": -2.0, "dE": 1.0e-3, "rms_c": float("nan")},
+            {"step": 3.0, "E": -2.0, "dE": float("nan"), "rms_c": -1.0},
+        ]
+    )
+    assert math.isclose(m_nan["p_up_de"], 15.0)
+    assert m_nan["p_up_rmsc"] == 0.0
+    assert m_nan["tail_log_de"] == 0.0  # median([0.0, -3.0, 12.0])
+
+
+def test_n_startup_jobs_warning_and_validation(tmp_path: Path) -> None:
+    work = tmp_path / "warn_work"
+    work.mkdir()
+    (work / "INCAR_in").write_text("SYSTEM = w\nEDIFF = 1e-6\n", encoding="utf-8")
+
+    def mock_ok(run_dir: Path) -> int:
+        incar = (run_dir / "INCAR").read_text(encoding="utf-8")
+        imix = 4 if "IMIX = 4" in incar else (2 if "IMIX = 2" in incar else 1)
+        tau = "T" if "LMIXTAU = .TRUE." in incar else "F"
+        (run_dir / "OSZICAR").write_text(
+            "DAV:   1    -10.0    0.1   0.1   10   0.1\n"
+            "DAV:   2    -11.0   -0.1   0.01  10   0.01  0.01\n"
+            "DAV:   3    -11.1   -1e-7  1e-7  10   1e-4  1e-4\n",
+            encoding="utf-8",
+        )
+        (run_dir / "OUTCAR").write_text(
+            f"  IMIX   =      {imix}    mixing-type\n"
+            f"  LMIXTAU = {tau}\n"
+            "  aborting loop because EDIFF is reached\n"
+            "  General timing and accounting\n",
+            encoding="utf-8",
+        )
+        return 0
+
+    with pytest.warns(UserWarning, match="random warm-up trials"):
+        optimize_mixing(
+            work_dir=work, backend="vasp", max_evals=3, nelm=20, runner=mock_ok, n_startup_jobs=5
+        )
+
+    # No warning when max_evals > n_startup_jobs
+    optimize_mixing(
+        work_dir=work, backend="vasp", max_evals=4, nelm=20, runner=mock_ok, n_startup_jobs=2
+    )
+
+    with pytest.raises(ValueError, match="n_startup_jobs"):
+        optimize_mixing(
+            work_dir=work, backend="vasp", max_evals=3, runner=mock_ok, n_startup_jobs=-1
+        )
+
+
+def test_retroactive_wrong_state_and_nan_energy_guard(tmp_path: Path) -> None:
+    """When a later trial finds lower E_min, earlier higher-E trials must be penalized."""
+    import csv
+
+    work = tmp_path / "retro_gs"
+    work.mkdir()
+    (work / "INCAR_in").write_text("SYSTEM = retro\nEDIFF = 1e-6\n", encoding="utf-8")
+    call_idx = {"n": 0}
+
+    def mock_retro(run_dir: Path) -> int:
+        i = call_idx["n"]
+        call_idx["n"] += 1
+        incar = (run_dir / "INCAR").read_text(encoding="utf-8")
+        imix = 4 if "IMIX = 4" in incar else (2 if "IMIX = 2" in incar else 1)
+        tau = "T" if "LMIXTAU = .TRUE." in incar else "F"
+        if i == 0:
+            # Trial 0 baseline: NaN final energy must NOT poison e_min_global
+            e_str = "**************"
+            steps = [
+                f"DAV:   1    {e_str}    0.1   0.1   10   0.1",
+                f"DAV:   2    {e_str}   -1e-7  1e-7  10   1e-4  1e-4",
+            ]
+        elif i == 1:
+            # Trial 1: fast (2 steps) but +1.0 eV excited state (seen BEFORE ground state)
+            steps = [
+                "DAV:   1    -10.0    0.1   0.1   10   0.1",
+                "DAV:   2    -11.0   -1e-7  1e-7  10   1e-4  1e-4",
+            ]
+        else:
+            # Trials 2+: true ground state (-12.0 eV), slower (4 steps)
+            steps = [
+                "DAV:   1    -10.0    0.1   0.1   10   0.1",
+                "DAV:   2    -11.5   -0.1   0.01  10   0.01  0.01",
+                "DAV:   3    -11.9   -0.01  0.001 10   0.001 0.001",
+                "DAV:   4    -12.0   -1e-7  1e-7  10   1e-4  1e-4",
+            ]
+        (run_dir / "OSZICAR").write_text("\n".join(steps) + "\n", encoding="utf-8")
+        (run_dir / "OUTCAR").write_text(
+            f"  IMIX   =      {imix}    mixing-type\n"
+            f"  LMIXTAU = {tau}\n"
+            "  aborting loop because EDIFF is reached\n"
+            "  General timing and accounting\n",
+            encoding="utf-8",
+        )
+        return 0
+
+    out_dir = tmp_path / "retro_out"
+    res = optimize_mixing(
+        work_dir=work,
+        output_dir=out_dir,
+        backend="vasp",
+        mode="smooth_log",
+        max_evals=4,
+        n_startup_jobs=2,
+        nelm=40,
+        runner=mock_retro,
+        seed=11,
+    )
+    assert res["wrong_state"] is False
+    assert math.isclose(res["e_min_global_ev"], -12.0, abs_tol=1e-6)
+    assert math.isclose(res["final_energy_ev"], -12.0, abs_tol=1e-6)
+    assert res["best_trial"] >= 2
+
+    with (out_dir / "trials.csv").open(newline="", encoding="utf-8") as fh:
+        rows = list(csv.DictReader(fh))
+    assert rows[0]["final_energy_ev"] == ""  # NaN sanitized cleanly
+    assert rows[1]["wrong_state"] == "True"
+    assert math.isclose(float(rows[1]["loss"]), 252.0, abs_tol=1e-6)
+
+
+def test_abinit_siesta_orca_gpaw_fixes_and_cli_analyze(tmp_path: Path, capsys) -> None:
+    from scftune.backends.abinit import parse_abinit_output
+    from scftune.backends.gpaw_backend import parse_gpaw_output
+    from scftune.backends.orca import ORCABackend, parse_orca_output, render_orca_input
+    from scftune.backends.siesta import SIESTABackend, parse_siesta_output
+
+    # ABINIT: non-converged log mentioning "not converged" must NOT report converged=True
+    abinit_unconv = """
+ ETOT  1  -10.0000000   0.100E+00   0.500E-01
+ ETOT  2  -10.0500000  -0.500E-01   0.100E-01
+ scfcv_core: nstep= 2 was not enough SCF cycles to converge; not converged
+ Calculation completed.
+"""
+    traj_ab = parse_abinit_output(abinit_unconv)
+    assert traj_ab.converged is False
+    assert traj_ab.verified is True
+
+    # SIESTA: default_cmd safe without shell=True, parser uses E_KS (col 3) & dDmax (col 5)
+    assert "<" not in SIESTABackend().default_cmd and ">" not in SIESTABackend().default_cmd
+    siesta_log = """
+scf:   1    -100.5000    -100.2000    -100.2000     0.15000    -4.1000
+scf:   2    -100.4000    -100.3500    -100.3500     0.02000    -4.1200
+scf:   3    -100.3600    -100.3600    -100.3600     0.00005    -4.1250
+SCF Convergence by DM+H criterion
+"""
+    traj_si = parse_siesta_output(siesta_log)
+    assert traj_si.converged is True
+    assert math.isclose(traj_si.rows[0]["E"], -100.2)
+    assert math.isclose(traj_si.rows[0]["rms_c"], 0.15)
+    assert math.isclose(traj_si.rows[-1]["rms_c"], 5.0e-5)
+
+    # ORCA: detect ignores prose '!' and render replaces %scf ... end safely
+    not_orca = tmp_path / "not_orca"
+    not_orca.mkdir()
+    (not_orca / "other.inp").write_text("title = hello world!\n", encoding="utf-8")
+    assert ORCABackend().detect(not_orca) is False
+
+    orca_inp = "! PBE def2-SVP\n%scf\n  MaxIter 100\n  # append note\nend\n* xyz 0 1\nH 0 0 0\n*\n"
+    rendered = render_orca_input(
+        orca_inp,
+        {
+            "diis_maxeq": 7,
+            "damp_fac": 0.6,
+            "damp_err": 0.1,
+            "level_shift": 0.25,
+            "shift_err": 0.001,
+            "diis_start": 0.2,
+        },
+        max_steps=50,
+    )
+    assert "MaxIter 50" in rendered and "DIISMaxEq 7" in rendered and "* xyz 0 1" in rendered
+
+    orca_log = """
+SCF ITERATIONS
+  0  -1.100000   0.000000   0.100000
+  1  -1.130000  -0.030000   0.010000
+****
+SCF CONVERGED AFTER 2 CYCLES
+"""
+    assert parse_orca_output(orca_log).converged is True
+
+    gpaw_log = (
+        "iter:   1 12:00:00  -10.0  0.10\n"
+        "iter:   2 12:00:01  -10.5  0.001\n"
+        "Converged after 2\n"
+    )
+    assert parse_gpaw_output(gpaw_log).converged is True
+
+    # CLI analyze must respect arbitrary filenames for siesta/gpaw/orca/pyscf
+    for backend_name, fname, content in [
+        ("siesta", "custom_siesta.log", siesta_log),
+        ("gpaw", "custom_gpaw.log", gpaw_log),
+        ("orca", "custom_orca.log", orca_log),
+        (
+            "pyscf",
+            "custom_trace.json",
+            json.dumps(
+                {
+                    "converged": True,
+                    "rows": [
+                        {"step": 1.0, "E": -10.0, "dE": 1.0, "rms_c": 0.1},
+                        {"step": 2.0, "E": -10.5, "dE": -0.5, "rms_c": 0.01},
+                    ],
+                }
+            ),
+        ),
+    ]:
+        p = tmp_path / fname
+        p.write_text(content, encoding="utf-8")
+        assert cli_main(["analyze", str(p), "--backend", backend_name]) == 0
+        out = json.loads(capsys.readouterr().out)
+        assert out["backend"] == backend_name and out["converged"] is True

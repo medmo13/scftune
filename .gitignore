@@ -19,3 +19,4 @@ scftune_runs/
 # Documentation build and manuscript drafts
 site/
 paper/
+uv.lock

@@ -68,6 +68,7 @@ def run_pyscf_spec(trial_json: Path) -> int:
     mf.callback = _callback
     mf.kernel()
 
+    final_e_ev = float(mf.e_tot) * HA_TO_EV
     trace_path = trial_json.parent / "pyscf_trace.json"
     trace_path.write_text(
         json.dumps(
@@ -76,7 +77,7 @@ def run_pyscf_spec(trial_json: Path) -> int:
                 "converged": bool(mf.converged),
                 "verified": True,
                 "reasons": [],
-                "final_energy": float(mf.e_tot) * HA_TO_EV,
+                "final_energy": final_e_ev if math.isfinite(final_e_ev) else None,
             },
             indent=2,
         )

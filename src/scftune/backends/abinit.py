@@ -52,10 +52,20 @@ def parse_abinit_output(text: str) -> SCFTrajectory:
             }
         )
 
-    converged = "converged" in text.lower() and "calculation completed" in text.lower()
-    if "delivered" in text.lower() and "calculation completed" in text.lower():
-        converged = True
-    clean = "Calculation completed." in text or converged
+    low = text.lower()
+    not_conv = (
+        "was not enough scf cycles to converge" in low
+        or "not converged" in low
+        or "unconverged" in low
+    )
+    conv_marker = bool(
+        re.search(r"at scf step\s+\d+,\s*\w+\s+(?:is|are)\s+converged", low)
+        or "iterations are converged" in low
+        or "scf cycle converged" in low
+        or ("delivered" in low and not not_conv)
+    )
+    clean = "calculation completed" in low
+    converged = conv_marker and not not_conv and clean
     reasons: list[str] = []
     if not rows:
         reasons.append("no_ETOT_rows")
@@ -152,7 +162,7 @@ class ABINITBackend:
         params: dict[str, Any],
         **kwargs: Any,
     ) -> SCFTrajectory:
-        for candidate in ("scf.abo", "vasp.stdout"):
+        for candidate in ("scf.abo", "scf.out", "vasp.stdout"):
             path = work_dir / candidate
             if path.exists():
                 return parse_abinit_output(path.read_text(errors="replace"))

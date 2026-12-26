@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import csv
+import functools
 import json
+import math
 import shlex
 import subprocess
 import time
+import warnings
 from pathlib import Path
 from typing import Any, Callable  # noqa: UP035 (Python 3.8 compatibility)
 
@@ -81,11 +84,31 @@ def optimize_mixing(
     eval_baseline: bool = True,
     energy_tol_ev: float = 1.0e-3,
     sampler: str = "tpe",
+    n_startup_jobs: int = 20,
+    ediff: float = 1.0e-6,
 ) -> dict[str, Any]:
     """Run Hyperopt TPE or random search across SCF mixing parameters for any DFT backend."""
     if sampler not in ("tpe", "random"):
         raise ValueError(f"Unsupported sampler '{sampler}'; choose 'tpe' or 'random'.")
-    algo = tpe.suggest if sampler == "tpe" else rand.suggest
+    if max_evals < 1:
+        raise ValueError(f"max_evals must be >= 1, got {max_evals!r}.")
+    if n_startup_jobs < 0:
+        raise ValueError(f"n_startup_jobs must be >= 0, got {n_startup_jobs!r}.")
+    if not math.isfinite(ediff) or ediff <= 0.0:
+        raise ValueError(f"ediff must be finite and strictly positive, got {ediff!r}.")
+    if sampler == "tpe" and max_evals <= n_startup_jobs:
+        warnings.warn(
+            f"max_evals={max_evals} <= n_startup_jobs={n_startup_jobs}: Hyperopt TPE will only "
+            "run random warm-up trials without surrogate modeling. Use max_evals=40-60 or "
+            "lower n_startup_jobs.",
+            UserWarning,
+            stacklevel=2,
+        )
+    algo = (
+        functools.partial(tpe.suggest, n_startup_jobs=n_startup_jobs)
+        if sampler == "tpe"
+        else rand.suggest
+    )
     work_path = Path(work_dir).resolve()
     out_path = Path(output_dir).resolve() if output_dir is not None else work_path / "scftune_out"
     out_path.mkdir(parents=True, exist_ok=True)
@@ -132,7 +155,8 @@ def optimize_mixing(
 
         wrong_state = False
         final_e = traj.final_energy
-        if traj.converged and traj.verified and final_e is not None:
+        final_e_valid = final_e is not None and math.isfinite(final_e)
+        if traj.converged and traj.verified and final_e_valid:
             if e_min_verified is not None and final_e > e_min_verified + energy_tol_ev:
                 wrong_state = True
             else:
@@ -154,6 +178,7 @@ def optimize_mixing(
             w_up=w_up,
             w_rmsc=w_rmsc,
             w_rmse=w_rmse,
+            ediff=ediff,
         )
 
         rec = {
@@ -165,14 +190,14 @@ def optimize_mixing(
             "wrong_state": wrong_state,
             "sci_steps": sci_steps,
             "wall_s": round(float(wall_s), 4),
-            "final_energy_ev": "" if final_e is None else round(float(final_e), 8),
+            "final_energy_ev": "" if not final_e_valid else round(float(final_e), 8),
             "p_up_de": round(metrics["p_up_de"], 6),
             "p_up_rmsc": round(metrics["p_up_rmsc"], 6),
             "rmse_lin": round(metrics["rmse_lin"], 6),
             "tail_log_de": round(metrics["tail_log_de"], 6),
             "params_json": json.dumps(params, sort_keys=True),
             "params": params,
-            "final_energy": final_e,
+            "final_energy": final_e if final_e_valid else None,
             "rc": rc,
             "metrics": metrics,
         }
@@ -206,14 +231,17 @@ def optimize_mixing(
     valid_energies = [
         r["final_energy"]
         for r in records
-        if r["converged"] and r["verified"] and r["final_energy"] is not None
+        if r["converged"]
+        and r["verified"]
+        and r["final_energy"] is not None
+        and math.isfinite(r["final_energy"])
     ]
     e_min_global = min(valid_energies) if valid_energies else None
     if e_min_global is not None:
         for r in records:
             fe = r["final_energy"]
             is_wrong = (
-                bool(r["converged"] and r["verified"] and fe is not None)
+                bool(r["converged"] and r["verified"] and fe is not None and math.isfinite(fe))
                 and fe > e_min_global + energy_tol_ev
             )
             r["wrong_state"] = is_wrong
@@ -233,6 +261,7 @@ def optimize_mixing(
                         w_up=w_up,
                         w_rmsc=w_rmsc,
                         w_rmse=w_rmse,
+                        ediff=ediff,
                     )
                 ),
                 6,
@@ -245,7 +274,19 @@ def optimize_mixing(
         for rec in records:
             writer.writerow({k: rec[k] for k in _COMMON_FIELDS})
 
-    candidates = [r for r in records if not r["wrong_state"]] or records
+    candidates = (
+        [
+            r
+            for r in records
+            if not r["wrong_state"]
+            and (
+                e_min_global is None
+                or (r["final_energy"] is not None and math.isfinite(r["final_energy"]))
+            )
+        ]
+        or [r for r in records if not r["wrong_state"]]
+        or records
+    )
     best_rec = min(candidates, key=lambda r: (r["loss"], r["sci_steps"], r["trial"]))
 
     baseline_summary = None
